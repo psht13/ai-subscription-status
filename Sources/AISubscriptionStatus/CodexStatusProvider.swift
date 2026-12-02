@@ -2,31 +2,21 @@ import Darwin
 import Foundation
 
 final class CodexStatusProvider {
-    private let executable: String?
-
-    private var versionLabel: String? {
-        executable.flatMap { ProcessRunner.version(executable: $0, productName: "Codex") }
-    }
-
-    init() {
-        executable = ExecutableLocator.find("codex")
-    }
-
     func fetch() -> ProviderSnapshot {
-        guard let executable else {
+        guard let executable = ExecutableLocator.find("codex") else {
             return unavailableSnapshot(message: "Codex CLI was not found")
         }
 
+        let version = ProcessRunner.version(executable: executable, productName: "Codex")
         do {
             let result = try CodexAppServerClient(executable: executable).readRateLimits()
-            return CodexStatusParser.parse(result: result, versionLabel: versionLabel)
+            return CodexStatusParser.parse(result: result, versionLabel: version)
         } catch {
-            return unavailableSnapshot(message: error.localizedDescription)
+            return unavailableSnapshot(message: error.localizedDescription, version: version)
         }
     }
 
-    private func unavailableSnapshot(message: String) -> ProviderSnapshot {
-        let version = versionLabel
+    private func unavailableSnapshot(message: String, version: String? = nil) -> ProviderSnapshot {
         return ProviderSnapshot(
             id: .codex,
             name: "GPT / Codex",
@@ -56,6 +46,7 @@ final class CodexAppServerClient {
 
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["app-server", "--listen", "stdio://"]
+        process.environment = ProcessRunner.environment(for: executable)
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice

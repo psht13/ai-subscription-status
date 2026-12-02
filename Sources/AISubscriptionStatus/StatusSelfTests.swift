@@ -229,7 +229,14 @@ enum StatusSelfTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let executable = directory.appendingPathComponent("codex-fixture")
-        try ("#!/bin/sh\n" + script + "\n").write(to: executable, atomically: true, encoding: .utf8)
+        // Exercise a CLI wrapper whose interpreter is only available beside it.
+        let runtime = directory.appendingPathComponent("codex-status-fixture-runtime")
+        try FileManager.default.createSymbolicLink(
+            at: runtime,
+            withDestinationURL: URL(fileURLWithPath: "/bin/sh")
+        )
+        try ("#!/usr/bin/env \(runtime.lastPathComponent)\n" + script + "\n")
+            .write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         try checkClient(CodexAppServerClient(executable: executable.path, timeout: timeout))
     }

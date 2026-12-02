@@ -181,7 +181,7 @@ final class CLIUpdateManager {
                 let command = try CLICommandRunner.run(
                     executable: executable,
                     arguments: arguments,
-                    environment: updateEnvironment(for: executable),
+                    environment: ProcessRunner.environment(for: executable),
                     timeout: 10 * 60
                 )
                 guard command.exitCode == 0 else {
@@ -267,19 +267,6 @@ final class CLIUpdateManager {
                 checkedAt: checkedAt
             )
         }
-    }
-
-    private func updateEnvironment(for executable: String) -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
-        let executableDirectory = URL(fileURLWithPath: executable)
-            .deletingLastPathComponent()
-            .path
-        let existingPath = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-        let pathEntries = existingPath.split(separator: ":").map(String.init)
-        if !pathEntries.contains(executableDirectory) {
-            environment["PATH"] = executableDirectory + ":" + existingPath
-        }
-        return environment
     }
 
     private func specs() -> [CLIUpdateSpec] {

@@ -74,6 +74,16 @@ enum ExecutableLocator {
 }
 
 enum ProcessRunner {
+    static func environment(for executable: String) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        let directory = URL(fileURLWithPath: executable).deletingLastPathComponent().path
+        let path = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let entries = path.split(separator: ":").map(String.init).filter { $0 != directory }
+        // Finder launches have a minimal PATH. CLI wrappers may depend on a sibling runtime.
+        environment["PATH"] = ([directory] + entries).joined(separator: ":")
+        return environment
+    }
+
     static func output(
         executable: String,
         arguments: [String],
@@ -84,6 +94,7 @@ enum ProcessRunner {
         let stderr = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        process.environment = environment(for: executable)
         process.standardOutput = stdout
         process.standardError = stderr
 
