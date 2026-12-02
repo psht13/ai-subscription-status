@@ -9,7 +9,7 @@ Open the menu for a readable usage summary: the plan, allowance window, percenta
 ## Data sources
 
 - GPT / Codex: live ChatGPT plan windows and credits through `codex app-server` and `account/rateLimits/read`.
-- Kimi: live subscription limits, reset times, and extra usage balance through the authenticated local Kimi Code usage server. Sign in with `kimi login` first. Each provider retains its own last successful usage during refresh failures.
+- Kimi: live subscription limits, reset times, and extra usage balance through the authenticated local Kimi Code usage server. Sign in with `kimi login` first. If the stored login is revoked, the app starts a new device login and opens its browser page automatically; approve it once and normal polling resumes. Each provider retains its own last successful usage during refresh failures.
 
 ## Build and install
 

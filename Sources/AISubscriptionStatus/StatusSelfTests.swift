@@ -16,6 +16,7 @@ enum StatusSelfTests {
         try testUsageRefreshRecovery()
         try testCodexTransport()
         try testKimiParser()
+        try testKimiLoginFlow()
         try testCLIIdleDetection()
         try testKimiUpdateOutput()
         try check(StatusFormatting.quotaWindow(minutes: 300) == "5-hour allowance", "300 minutes should have a readable window label")
@@ -120,6 +121,53 @@ enum StatusSelfTests {
         try check(modernSnapshot.metrics.map(\.label) == ["5-hour allowance", "Monthly total allowance", "Monthly code allowance"], "Kimi windows should have stable labels and ordering")
         try check(modernSnapshot.metrics.first?.resetText != nil, "Modern Kimi reset should be parsed")
 
+    }
+
+    private static func testKimiLoginFlow() throws {
+        try check(
+            KimiLoginFlow.requiresLogin("Stored token for \"kimi-code\" was rejected; re-login required."),
+            "A revoked token should start device login"
+        )
+        try check(
+            KimiLoginFlow.requiresLogin("No token for \"kimi-code\". Run /login to authenticate."),
+            "A missing token should start device login"
+        )
+        try check(
+            !KimiLoginFlow.requiresLogin("Request timed out"),
+            "Transient failures must not open the login page"
+        )
+
+        let now = Date(timeIntervalSince1970: 1_900_000_000)
+        let prompt = try KimiLoginFlow.prompt(data: [
+            "flow_id": "fixture-flow",
+            "status": "pending",
+            "verification_uri_complete": "https://auth.kimi.ai/device?user_code=ABCD-EFGH",
+            "expires_in": 900,
+        ], now: now)
+        try check(prompt?.flowID == "fixture-flow", "Kimi login flow ID parsing failed")
+        try check(
+            prompt?.url.absoluteString == "https://auth.kimi.ai/device?user_code=ABCD-EFGH",
+            "Kimi must open the code-prefilled verification URL"
+        )
+        try check(
+            prompt?.expiresAt == now.addingTimeInterval(900),
+            "Kimi login expiry should suppress duplicate prompts only while pending"
+        )
+
+        let authenticated = try KimiLoginFlow.prompt(data: [
+            "flow_id": "fixture-flow",
+            "status": "authenticated",
+        ], now: now)
+        try check(authenticated == nil, "An already authenticated flow needs no browser prompt")
+
+        do {
+            _ = try KimiLoginFlow.prompt(data: ["status": "pending"])
+            throw StatusSelfTestError.failed("An incomplete login response must not open a browser page")
+        } catch let error as StatusError {
+            guard case .invalidResponse = error else {
+                throw StatusSelfTestError.failed("An incomplete login response should be invalid")
+            }
+        }
     }
 
     private static func testUsageRefreshRecovery() throws {

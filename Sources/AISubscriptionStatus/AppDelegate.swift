@@ -34,6 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         statusItem.menu = menu
+        coordinator.onKimiLoginRequired = { url in
+            NSWorkspace.shared.open(url)
+        }
         renderLoadingMenu()
         refreshNow(nil)
 

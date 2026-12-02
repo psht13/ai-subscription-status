@@ -6,6 +6,10 @@ final class SubscriptionCoordinator {
     private var codexRefreshState = UsageRefreshState()
     private var kimiRefreshState = UsageRefreshState()
 
+    var onKimiLoginRequired: ((URL) -> Void)? {
+        didSet { kimi.onLoginRequired = onKimiLoginRequired }
+    }
+
     var nextRefreshInterval: TimeInterval {
         min(codexRefreshState.nextRefreshInterval, kimiRefreshState.nextRefreshInterval)
     }

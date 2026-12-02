@@ -1,6 +1,43 @@
 import Foundation
 
+struct KimiLoginPrompt {
+    let flowID: String
+    let url: URL
+    let expiresAt: Date
+}
+
+enum KimiLoginFlow {
+    static func requiresLogin(_ message: String) -> Bool {
+        message.localizedCaseInsensitiveContains("re-login required")
+            || message.localizedCaseInsensitiveContains("Run /login to authenticate")
+    }
+
+    static func prompt(data: [String: Any], now: Date = Date()) throws -> KimiLoginPrompt? {
+        switch JSONAccess.string(data["status"]) {
+        case "pending":
+            guard let flowID = JSONAccess.string(data["flow_id"]),
+                  let rawURL = JSONAccess.string(data["verification_uri_complete"]),
+                  let url = URL(string: rawURL),
+                  let expiresIn = JSONAccess.double(data["expires_in"]),
+                  expiresIn > 0 else {
+                throw StatusError.invalidResponse("Kimi returned an invalid login response")
+            }
+            return KimiLoginPrompt(
+                flowID: flowID,
+                url: url,
+                expiresAt: now.addingTimeInterval(expiresIn)
+            )
+        case "authenticated":
+            return nil
+        default:
+            throw StatusError.invalidResponse("Kimi returned an invalid login response")
+        }
+    }
+}
+
 final class KimiStatusProvider {
+    var onLoginRequired: ((URL) -> Void)?
+
     private let executable: String?
     private var versionLabel: String? {
         executable.flatMap { ProcessRunner.version(executable: $0, productName: "Kimi") }
@@ -8,6 +45,7 @@ final class KimiStatusProvider {
     private let operationLock = NSLock()
     private var ownedServer: Process?
     private var activePort: Int?
+    private var pendingLoginFlow: KimiLoginPrompt?
 
     init() {
         executable = ExecutableLocator.find(
@@ -60,10 +98,15 @@ final class KimiStatusProvider {
                 throw StatusError.invalidResponse("Kimi returned an invalid usage response")
             }
             if JSONAccess.string(data["kind"]) == "error" {
-                throw StatusError.unavailable(
-                    JSONAccess.string(data["message"]) ?? "Kimi could not read account usage"
-                )
+                let message = JSONAccess.string(data["message"]) ?? "Kimi could not read account usage"
+                if KimiLoginFlow.requiresLogin(message) {
+                    return unavailableSnapshot(
+                        message: loginRecoveryMessage(for: message, connection: connection)
+                    )
+                }
+                throw StatusError.unavailable(message)
             }
+            pendingLoginFlow = nil
             return KimiStatusParser.parse(
                 data: data,
                 versionLabel: versionLabel,
@@ -72,6 +115,51 @@ final class KimiStatusProvider {
         } catch {
             return unavailableSnapshot(message: error.localizedDescription)
         }
+    }
+
+    private func loginRecoveryMessage(
+        for originalMessage: String,
+        connection: (port: Int, token: String)
+    ) -> String {
+        guard let onLoginRequired else { return originalMessage }
+        do {
+            guard let prompt = try startLoginIfNeeded(connection: connection) else {
+                return "Kimi login is pending or completing. Usage will resume automatically."
+            }
+            DispatchQueue.main.async {
+                onLoginRequired(prompt.url)
+            }
+            return "Kimi login opened in your browser. Approve it to resume automatic usage updates."
+        } catch {
+            return "\(originalMessage) Couldn't start automatic login: \(error.localizedDescription)"
+        }
+    }
+
+    private func startLoginIfNeeded(
+        connection: (port: Int, token: String)
+    ) throws -> KimiLoginPrompt? {
+        if let pendingLoginFlow, pendingLoginFlow.expiresAt > Date() {
+            return nil
+        }
+
+        let url = URL(string: "http://127.0.0.1:\(connection.port)/api/v1/oauth/login")!
+        let response = try SynchronousHTTP.post(
+            url: url,
+            bearerToken: connection.token,
+            json: ["provider": "managed:kimi-code"],
+            timeout: 15
+        )
+        guard response.statusCode == 200 else {
+            throw StatusError.unavailable("Kimi login request returned HTTP \(response.statusCode)")
+        }
+        let object = try JSONSerialization.jsonObject(with: response.data)
+        guard let envelope = object as? [String: Any],
+              let data = envelope["data"] as? [String: Any] else {
+            throw StatusError.invalidResponse("Kimi returned an invalid login response")
+        }
+        let prompt = try KimiLoginFlow.prompt(data: data)
+        pendingLoginFlow = prompt
+        return prompt
     }
 
     private func ensureServer() throws -> (port: Int, token: String) {
@@ -208,11 +296,41 @@ private enum SynchronousHTTP {
     }
 
     static func get(url: URL, bearerToken: String, timeout: TimeInterval) throws -> Response {
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = timeout
-        request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        try request(url: url, bearerToken: bearerToken, method: "GET", timeout: timeout)
+    }
+
+    static func post(
+        url: URL,
+        bearerToken: String,
+        json: [String: Any],
+        timeout: TimeInterval
+    ) throws -> Response {
+        let body = try JSONSerialization.data(withJSONObject: json)
+        return try request(
+            url: url,
+            bearerToken: bearerToken,
+            method: "POST",
+            body: body,
+            timeout: timeout
+        )
+    }
+
+    private static func request(
+        url: URL,
+        bearerToken: String,
+        method: String,
+        body: Data? = nil,
+        timeout: TimeInterval
+    ) throws -> Response {
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = method
+        urlRequest.httpBody = body
+        urlRequest.timeoutInterval = timeout
+        urlRequest.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+        if body != nil {
+            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
@@ -224,7 +342,7 @@ private enum SynchronousHTTP {
         var capturedResponse: URLResponse?
         var capturedError: Error?
 
-        let task = session.dataTask(with: request) { data, response, error in
+        let task = session.dataTask(with: urlRequest) { data, response, error in
             resultLock.withLock {
                 capturedData = data
                 capturedResponse = response
